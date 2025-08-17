@@ -1,0 +1,869 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Neural Chatbot — On-Device LLM + Web Search</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <style>
+    :root{
+      --bg:#0b0f14; --panel:#111722; --card:#141b29; --muted:#93a1b1;
+      --text:#e6edf3; --accent:#7c9cff; --accent2:#5fe1b7; --danger:#ff6b6b;
+      --border:#223049; --warning:#ffb347;
+    }
+    *{box-sizing:border-box}
+    html,body{height:100%}
+    body{
+      margin:0; background:linear-gradient(180deg,#0b0f14,#0c121b);
+      color:var(--text); font:500 16px/1.45 system-ui,-apple-system,Segoe UI,Roboto,Inter,Arial;
+    }
+    .app{display:grid; grid-template-columns:320px 1fr; height:100%}
+    aside{
+      background:var(--panel); border-right:1px solid var(--border); padding:16px; overflow:auto;
+    }
+    main{display:flex; flex-direction:column; height:100%}
+    header{
+      padding:12px 16px; border-bottom:1px solid var(--border);
+      display:flex; align-items:center; gap:12px; background:rgba(255,255,255,0.02);
+      position:sticky; top:0; z-index:10;
+    }
+    .badge{font-size:12px; padding:4px 8px; background:#0f1624; border:1px solid var(--border); border-radius:999px; color:var(--muted)}
+    .badge.warning{background:#1e1409; border-color:#5a4a2c; color:#ffb347}
+    .badge.info{background:#0a1a2a; border-color:#2a4a6a; color:#7c9cff}
+    .status-dot{width:10px;height:10px;border-radius:50%;background:#999;box-shadow:0 0 0 2px rgba(255,255,255,0.04) inset}
+    .status.ok{background:var(--accent2)}
+    .status.load{background:var(--accent)}
+    .status.err{background:var(--danger)}
+    .status.warn{background:var(--warning)}
+    .progress{height:10px;background:#0f1624;border:1px solid var(--border); border-radius:999px; overflow:hidden}
+    .progress > div{height:100%; background:linear-gradient(90deg,var(--accent),#9eaefc); width:0%}
+    .progress.green > div{background:linear-gradient(90deg,var(--accent2),#b1f5dd)}
+    .progress.orange > div{background:linear-gradient(90deg,var(--warning),#ffd085)}
+    .card{background:var(--card); border:1px solid var(--border); border-radius:16px; padding:12px}
+    .stack{display:flex; flex-direction:column; gap:12px}
+    label{font-size:13px; color:var(--muted)}
+    input[type="number"], input[type="text"], select{
+      width:100%; padding:10px 12px; border-radius:12px; border:1px solid var(--border);
+      background:#0e1522; color:var(--text); outline:none;
+    }
+    button{
+      appearance:none; border:1px solid var(--border); background:#0e1522; color:var(--text);
+      padding:10px 12px; border-radius:12px; cursor:pointer; transition:transform .05s ease, background .2s;
+    }
+    button:hover{background:#10192a}
+    button:active{transform:scale(0.995)}
+    .btn-accent{background:linear-gradient(180deg,#1a2440,#121a2c); border-color:#2a3c60}
+    .btn-accent:hover{background:linear-gradient(180deg,#1e2a48,#151f32)}
+    .btn-danger{background:linear-gradient(180deg,#2a0f13,#1a0a0d); border-color:#512129}
+    .btn-warning{background:linear-gradient(180deg,#2a1a0a,#1a1007); border-color:#5a3b1d}
+    .small{font-size:12px; color:var(--muted)}
+    .log{font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size:12px; white-space:pre-wrap; color:#b6c2d2}
+    /* Chat */
+    .chat{flex:1; overflow:auto; padding:16px; display:flex; flex-direction:column; gap:10px}
+    .bubble{
+      max-width:900px; padding:12px 14px; border-radius:14px; border:1px solid var(--border);
+      background:#0e1522; box-shadow:0 4px 18px rgba(0,0,0,.25);
+      line-height:1.5;
+    }
+    .bubble.assistant{background:#0f1a2a}
+    .bubble.user{background:#162034}
+    .bubble .meta{font-size:11px; color:var(--muted); margin-bottom:6px}
+    .ctx{
+      margin:8px 0 0; padding:8px; border-radius:10px; background:#0d1726; border:1px dashed #274061; color:#a9bfdc; font-size:12px
+    }
+    .web-search{
+      margin:8px 0 0; padding:8px; border-radius:10px; background:#0d1726; border:1px dashed #3a5066; color:#a9bfdc; font-size:12px
+    }
+    .composer{display:flex; gap:10px; padding:16px; border-top:1px solid var(--border); background:rgba(255,255,255,0.02)}
+    textarea{
+      flex:1; min-height:60px; max-height:180px; resize:vertical;
+      padding:12px 14px; border-radius:12px; border:1px solid var(--border); background:#0e1522; color:var(--text);
+      outline:none;
+    }
+    .hidden{display:none}
+    .row{display:flex; gap:8px; align-items:center}
+    .split{display:grid; grid-template-columns:1fr auto; gap:8px; align-items:center}
+    .pill{padding:2px 8px; border-radius:999px; background:#0e1626; border:1px solid var(--border); font-size:11px; color:var(--muted)}
+    .kbd{font-family:ui-monospace,monospace;font-size:11px; padding:2px 6px; border-radius:6px; border:1px solid var(--border); background:#0e1522; color:#b6c2d2}
+    .tabs{display:flex; gap:4px; border-bottom:1px solid var(--border); padding-bottom:8px; margin-bottom:8px}
+    .tab{font-size:13px; padding:6px 12px; border-radius:8px; cursor:pointer; transition:background .2s}
+    .tab:hover{background:#0e1522}
+    .tab.active{background:#0e1522; border:1px solid var(--border)}
+    .slider-container{display:flex; gap:8px; align-items:center}
+    .slider{flex:1; -webkit-appearance:none; height:6px; background:#0e1522; border-radius:3px; border:1px solid var(--border)}
+    .slider::-webkit-slider-thumb{-webkit-appearance:none; width:14px; height:14px; border-radius:50%; background:var(--accent); cursor:pointer}
+    .slider-value{width:40px; text-align:center; font-size:12px}
+    .model-info{font-size:12px; color:var(--muted); margin-top:4px}
+    .model-info strong{color:var(--text)}
+    .token-count{font-size:11px; color:var(--muted); text-align:right; margin-top:4px}
+    /* Mobile */
+    @media (max-width: 768px) {
+      .app{grid-template-columns:1fr}
+      aside{display:none}
+      aside.active{display:block; position:fixed; top:0; left:0; right:0; bottom:0; z-index:100}
+      #mobileToggle{display:block}
+    }
+    #mobileToggle{display:none; position:fixed; bottom:16px; right:16px; z-index:10; 
+      background:var(--card); border:1px solid var(--border); border-radius:50%; width:48px; height:48px;
+      display:flex; align-items:center; justify-content:center; cursor:pointer; box-shadow:0 4px 12px rgba(0,0,0,.3)}
+  </style>
+</head>
+<body>
+  <div class="app">
+    <aside id="sidebar">
+      <div class="stack">
+        <h2 style="margin:0 0 4px 0;">Setup</h2>
+        <div class="small">Everything runs in your browser. First load a local LLM, then build a knowledge base for better answers.</div>
+
+        <div class="tabs">
+          <div class="tab active" data-tab="models">Models</div>
+          <div class="tab" data-tab="settings">Settings</div>
+          <div class="tab" data-tab="advanced">Advanced</div>
+        </div>
+
+        <div class="tab-content" data-tab-content="models">
+          <div class="card stack">
+            <div class="row">
+              <div class="status-dot" id="gpuDot" title="WebGPU status"></div>
+              <div>
+                <div>WebGPU</div>
+                <div class="small" id="gpuNote">Checking…</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card stack">
+            <div class="split">
+              <div>
+                <div class="row" style="justify-content:space-between">
+                  <label>Model</label>
+                  <span class="pill" id="modelSizePill">~1B params</span>
+                </div>
+                <select id="modelSelect">
+                  <option value="Llama-3.2-1B-Instruct-q4f16_1-MLC">Llama-3.2-1B-Instruct (q4f16_1)</option>
+                  <option value="Llama-3.2-3B-Instruct-q4f16_1-MLC">Llama-3.2-3B-Instruct (q4f16_1)</option>
+                  <option value="Mistral-7B-Instruct-v0.2-q4f16_1-MLC">Mistral-7B-Instruct (q4f16_1)</option>
+                  <option value="Llama-3.1-8B-Instruct-q4f32_1-MLC-1k">Llama-3.1-8B-Instruct (1k ctx)</option>
+                  <option value="Phi-3-mini-4k-instruct-q4f16_1-MLC">Phi-3-mini-4k (q4f16_1)</option>
+                  <option value="Gemma-2B-it-q4f16_1-MLC">Gemma-2B-it (q4f16_1)</option>
+                </select>
+                <div class="model-info" id="modelInfo">
+                  <strong>1B params</strong> · Fastest option · ~1GB download
+                </div>
+              </div>
+              <button id="loadBtn" class="btn-accent">Load model</button>
+            </div>
+            <div class="progress" aria-label="Model load"><div id="modelBar"></div></div>
+            <div class="small" id="modelMsg">Not loaded</div>
+          </div>
+
+          <div class="card stack">
+            <div class="split">
+              <label>Random Wikipedia samples</label>
+              <input type="number" id="sampleCount" min="10" max="5000" value="120" />
+            </div>
+            <div class="row">
+              <button id="buildBtn" class="btn-accent">Build corpus</button>
+              <button id="clearBtn" class="btn-danger">Clear</button>
+            </div>
+            <div class="progress green" aria-label="Corpus build"><div id="corpusBar"></div></div>
+            <div class="small" id="corpusMsg">No corpus yet</div>
+          </div>
+        </div>
+
+        <div class="tab-content hidden" data-tab-content="settings">
+          <div class="card stack">
+            <label>System prompt</label>
+            <textarea id="systemPrompt" rows="6">You are a helpful, careful assistant. When context snippets are provided, ground your answers in them. If something is unknown, say so briefly. Keep answers clear and concise.</textarea>
+            <div class="token-count" id="systemPromptTokens">0 tokens</div>
+            <button id="resetBtn">Reset chat</button>
+          </div>
+
+          <div class="card stack">
+            <label>Generation settings</label>
+            <div class="slider-container">
+              <span class="pill">Temperature</span>
+              <input type="range" min="0" max="2" step="0.1" value="0.7" class="slider" id="tempSlider">
+              <span class="slider-value" id="tempValue">0.7</span>
+            </div>
+            <div class="slider-container">
+              <span class="pill">Top-P</span>
+              <input type="range" min="0.1" max="1" step="0.05" value="0.95" class="slider" id="topPSlider">
+              <span class="slider-value" id="topPValue">0.95</span>
+            </div>
+            <div class="slider-container">
+              <span class="pill">Max tokens</span>
+              <input type="range" min="50" max="4000" step="50" value="1024" class="slider" id="maxTokensSlider">
+              <span class="slider-value" id="maxTokensValue">1024</span>
+            </div>
+            <div class="small">Higher temperature = more creative/random. Top-P controls diversity.</div>
+          </div>
+        </div>
+
+        <div class="tab-content hidden" data-tab-content="advanced">
+          <div class="card stack">
+            <label>Knowledge Base Settings</label>
+            <div class="row"><span class="pill">Top-K docs</span><input type="number" id="topK" min="0" max="10" value="4" style="width:80px" /></div>
+            <div class="row"><span class="pill">Max ctx chars</span><input type="number" id="maxCtx" min="200" max="6000" value="2000" style="width:100px" /></div>
+            <div class="small">The bot prepends retrieved snippets to the LLM as context for better factual answers.</div>
+          </div>
+
+          <div class="card stack">
+            <label>Add Wikipedia Topic/Page</label>
+            <input type="text" id="wikiTopic" placeholder="Enter Wikipedia page title or topic">
+            <div class="row">
+              <button id="addWikiBtn" class="btn-accent">Fetch & Add</button>
+              <button id="clearWikiBtn" class="btn-danger">Clear Wiki</button>
+            </div>
+            <div class="small">Add specific Wikipedia pages to your knowledge base.</div>
+          </div>
+
+          <div class="card stack">
+            <label>Custom Text Data</label>
+            <textarea id="customData" rows="3" placeholder="Paste custom text data here (one item per line)"></textarea>
+            <div class="row">
+              <button id="addCustomBtn" class="btn-accent">Add to corpus</button>
+              <button id="clearCustomBtn" class="btn-danger">Clear custom</button>
+            </div>
+            <div class="small">Add your own text snippets to the knowledge base.</div>
+          </div>
+
+          <div class="card stack">
+            <label>Web Search</label>
+            <div class="row">
+              <input type="checkbox" id="enableWebSearch">
+              <label for="enableWebSearch">Enable web search (when requested)</label>
+            </div>
+            <div class="small">When user asks for web results, attempt to search online (requires permission).</div>
+          </div>
+
+          <div class="card stack">
+            <label>Model options</label>
+            <div class="row">
+              <input type="checkbox" id="useCache" checked>
+              <label for="useCache">Cache model weights</label>
+            </div>
+            <div class="row">
+              <input type="checkbox" id="verboseLogs">
+              <label for="verboseLogs">Verbose logging</label>
+            </div>
+          </div>
+        </div>
+
+        <div class="card stack">
+          <label>Logs</label>
+          <pre class="log" id="log"></pre>
+        </div>
+
+        <div class="small">Shortcuts: <span class="kbd">Ctrl</span>/<span class="kbd">⌘</span> + <span class="kbd">Enter</span> to send</div>
+      </div>
+    </aside>
+
+    <main>
+      <header>
+        <div class="status-dot status load" id="modelDot"></div>
+        <div style="font-weight:700">Neural Chatbot</div>
+        <span class="badge">WebLLM (WebGPU)</span>
+        <span class="badge" id="docBadge">Corpus: 0 docs</span>
+        <span class="badge warning hidden" id="memWarning">High memory use</span>
+        <span class="badge info hidden" id="webSearchBadge">Web Search</span>
+        <div style="margin-left:auto" class="small" id="hint">Load a model, then build corpus, then chat.</div>
+      </header>
+
+      <div id="chat" class="chat"></div>
+
+      <div class="composer">
+        <textarea id="input" placeholder="Ask me anything… (model + corpus improves answers)"></textarea>
+        <button id="send" class="btn-accent">Send</button>
+      </div>
+    </main>
+  </div>
+
+  <div id="mobileToggle" title="Toggle sidebar">☰</div>
+
+  <!-- Dependencies: WebLLM (ESM) + lunr -->
+  <script type="module">
+    // Imports (ESM)
+    import * as webllm from "https://esm.run/@mlc-ai/web-llm@0.2.79";
+    // lunr (non-module) via jsDelivr
+    const lunrScript = document.createElement('script');
+    lunrScript.src = "https://cdn.jsdelivr.net/npm/lunr@2.3.9/lunr.min.js";
+    document.head.appendChild(lunrScript);
+
+    // UI helpers
+    const $ = (sel)=>document.querySelector(sel);
+    const $$ = (sel)=>document.querySelectorAll(sel);
+    const chat = $("#chat"), logEl=$("#log");
+    const modelBar=$("#modelBar"), modelMsg=$("#modelMsg"), modelDot=$("#modelDot"), modelSelect=$("#modelSelect");
+    const corpusBar=$("#corpusBar"), corpusMsg=$("#corpusMsg"), docBadge=$("#docBadge");
+    const gpuDot=$("#gpuDot"), gpuNote=$("#gpuNote");
+    const hint=$("#hint");
+    const input=$("#input"), sendBtn=$("#send");
+    const topKEl=$("#topK"), maxCtxEl=$("#maxCtx"), systemPromptEl=$("#systemPrompt"), sampleCountEl=$("#sampleCount");
+    const memWarning=$("#memWarning"), webSearchBadge=$("#webSearchBadge");
+    const mobileToggle=$("#mobileToggle"), sidebar=$("#sidebar");
+    const modelInfo=$("#modelInfo");
+    const systemPromptTokens=$("#systemPromptTokens");
+    const wikiTopic=$("#wikiTopic"), addWikiBtn=$("#addWikiBtn"), clearWikiBtn=$("#clearWikiBtn");
+    const enableWebSearch=$("#enableWebSearch");
+
+    // State
+    let engine = null;
+    let messages = [];
+    let idx = null; // lunr index
+    let docs = [];  // {id, title, text, url}
+    let building = false, generating = false;
+    let customDataAdded = false;
+    let wikiDataAdded = false;
+
+    // Tab switching
+    $$(".tab").forEach(tab => {
+      tab.addEventListener("click", () => {
+        $$(".tab").forEach(t => t.classList.remove("active"));
+        $$(".tab-content").forEach(c => c.classList.add("hidden"));
+        tab.classList.add("active");
+        $(`[data-tab-content="${tab.dataset.tab}"]`).classList.remove("hidden");
+      });
+    });
+
+    // Mobile sidebar toggle
+    mobileToggle.addEventListener("click", () => {
+      sidebar.classList.toggle("active");
+    });
+
+    // Model info based on selection
+    const modelDetails = {
+      "Llama-3.2-1B-Instruct-q4f16_1-MLC": {
+        params: "1.1B",
+        speed: "Fastest",
+        size: "~1GB",
+        ctx: "2k tokens",
+        desc: "Small but capable model, good for quick responses"
+      },
+      "Llama-3.2-3B-Instruct-q4f16_1-MLC": {
+        params: "3.1B",
+        speed: "Fast",
+        size: "~2GB",
+        ctx: "2k tokens",
+        desc: "Balanced option with better reasoning"
+      },
+      "Mistral-7B-Instruct-v0.2-q4f16_1-MLC": {
+        params: "7.2B",
+        speed: "Medium",
+        size: "~4GB",
+        ctx: "4k tokens",
+        desc: "Strong performance, requires more memory"
+      },
+      "Llama-3.1-8B-Instruct-q4f32_1-MLC-1k": {
+        params: "8.4B",
+        speed: "Slow",
+        size: "~6GB",
+        ctx: "1k tokens",
+        desc: "Most capable but resource-intensive"
+      },
+      "Phi-3-mini-4k-instruct-q4f16_1-MLC": {
+        params: "3.8B",
+        speed: "Fast",
+        size: "~2GB",
+        ctx: "4k tokens",
+        desc: "Microsoft's efficient model, long context"
+      },
+      "Gemma-2B-it-q4f16_1-MLC": {
+        params: "2.5B",
+        speed: "Fast",
+        size: "~1.5GB",
+        ctx: "2k tokens",
+        desc: "Google's lightweight model"
+      }
+    };
+
+    modelSelect.addEventListener("change", () => {
+      const modelId = modelSelect.value;
+      const details = modelDetails[modelId] || {};
+      modelInfo.innerHTML = `
+        <strong>${details.params} params</strong> · ${details.speed} · ~${details.size} download<br>
+        ${details.ctx} context · ${details.desc}
+      `;
+      document.getElementById("modelSizePill").textContent = `~${details.params}`;
+      
+      // Show memory warning for larger models
+      const isLargeModel = parseFloat(details.params) >= 7;
+      memWarning.classList.toggle("hidden", !isLargeModel);
+    });
+
+    // Slider controls
+    const tempSlider = $("#tempSlider");
+    const tempValue = $("#tempValue");
+    const topPSlider = $("#topPSlider");
+    const topPValue = $("#topPValue");
+    const maxTokensSlider = $("#maxTokensSlider");
+    const maxTokensValue = $("#maxTokensValue");
+
+    tempSlider.addEventListener("input", () => {
+      tempValue.textContent = tempSlider.value;
+    });
+    topPSlider.addEventListener("input", () => {
+      topPValue.textContent = topPSlider.value;
+    });
+    maxTokensSlider.addEventListener("input", () => {
+      maxTokensValue.textContent = maxTokensSlider.value;
+    });
+
+    // Estimate token count for system prompt
+    function estimateTokens(text) {
+      // Rough estimate: ~4 chars per token on average
+      return Math.ceil(text.length / 4);
+    }
+    
+    systemPromptEl.addEventListener("input", () => {
+      const tokens = estimateTokens(systemPromptEl.value);
+      systemPromptTokens.textContent = `${tokens} tokens`;
+    });
+
+    // Initial token count
+    systemPromptEl.dispatchEvent(new Event("input"));
+
+    // WebGPU check
+    (function checkGPU(){
+      const ok = !!navigator.gpu;
+      gpuDot.classList.add(ok? "status" : "err");
+      gpuDot.classList.toggle("ok", ok);
+      gpuNote.textContent = ok
+        ? "WebGPU available — fastest path."
+        : "WebGPU not detected. It may still run (slower) or fail in some browsers.";
+    })();
+
+    function log(msg){ 
+      logEl.textContent += msg + "\n"; 
+      logEl.scrollTop = logEl.scrollHeight; 
+    }
+    
+    function addBubble(role, text, ctx=null, webSearch=null){
+      const div = document.createElement("div");
+      div.className = "bubble " + (role==="user" ? "user":"assistant");
+      const meta = document.createElement("div");
+      meta.className = "meta";
+      meta.textContent = role === "user" ? "You" : "Assistant";
+      div.appendChild(meta);
+      const content = document.createElement("div");
+      content.textContent = text;
+      div.appendChild(content);
+      if(ctx){
+        const ctxEl = document.createElement("div");
+        ctxEl.className = "ctx";
+        ctxEl.textContent = ctx;
+        div.appendChild(ctxEl);
+      }
+      if(webSearch){
+        const searchEl = document.createElement("div");
+        searchEl.className = "web-search";
+        searchEl.textContent = webSearch;
+        div.appendChild(searchEl);
+      }
+      chat.appendChild(div);
+      chat.scrollTop = chat.scrollHeight;
+    }
+
+    // Load model
+    $("#loadBtn").addEventListener("click", async ()=>{
+      try{
+        modelDot.className = "status-dot status load";
+        modelMsg.textContent = "Initializing…";
+        const modelId = modelSelect.value;
+        const details = modelDetails[modelId] || {};
+        document.getElementById("modelSizePill").textContent = `~${details.params}`;
+
+        const initProgressCallback = (p)=>{
+          const pct = Math.round((p.progress||0)*100);
+          modelBar.style.width = pct+"%";
+          modelMsg.textContent = p.text ? `${p.text} (${pct}%)` : `Downloading weights… ${pct}%`;
+        };
+
+        const config = { 
+          initProgressCallback,
+          wasmUrl: `https://unpkg.com/@mlc-ai/web-llm@0.2.79/dist/${modelId}-webgpu.wasm`,
+          cacheDisabled: !$("#useCache").checked
+        };
+
+        engine = await webllm.CreateMLCEngine(modelId, config);
+        modelDot.className = "status-dot status ok";
+        modelMsg.textContent = `Loaded ${modelId.split('-')[0]}`;
+        hint.textContent = "Model ready. Build corpus for better grounding, then chat.";
+        log(`Model ready: ${modelId}`);
+        // seed system message
+        messages = [{ role:"system", content: systemPromptEl.value }];
+      }catch(err){
+        modelDot.className = "status-dot status err";
+        modelMsg.textContent = "Failed to load model";
+        log("Model load error: " + err?.message);
+        console.error(err);
+        alert("Model load failed. Try a smaller model, ensure WebGPU is on, or use a Chromium-based browser.");
+      }
+    });
+
+    // Fetch specific Wikipedia page by title
+    async function fetchWikiPage(title){
+      try {
+        // Convert title to URL format (spaces to underscores)
+        const encodedTitle = encodeURIComponent(title.replace(/ /g, '_'));
+        const url = `https://en.wikipedia.org/api/rest_v1/page/summary/${encodedTitle}`;
+        const res = await fetch(url, { headers:{ "accept":"application/json" }});
+        if(!res.ok) throw new Error("HTTP "+res.status);
+        const j = await res.json();
+        return {
+          id: j.titles?.normalized || j.title || (j?.content_urls?.desktop?.page ?? Math.random().toString(36).slice(2)),
+          title: j.title || j.titles?.normalized || "Untitled",
+          text: (j.extract || "").replace(/\s+/g," ").trim(),
+          url: j?.content_urls?.desktop?.page || ""
+        };
+      } catch (err) {
+        log(`Failed to fetch Wikipedia page "${title}": ${err.message}`);
+        return null;
+      }
+    }
+
+    // Add specific Wikipedia page to corpus
+    addWikiBtn.addEventListener("click", async ()=>{
+      const topic = wikiTopic.value.trim();
+      if(!topic) return;
+      
+      wikiTopic.disabled = true;
+      addWikiBtn.disabled = true;
+      addWikiBtn.textContent = "Fetching...";
+      
+      try {
+        const page = await fetchWikiPage(topic);
+        if(page) {
+          docs.push(page);
+          rebuildIndex();
+          wikiDataAdded = true;
+          corpusMsg.textContent = `Added "${page.title}" to corpus`;
+          docBadge.textContent = `Corpus: ${docs.length} docs`;
+          log(`Added Wikipedia page "${page.title}" to corpus`);
+        } else {
+          corpusMsg.textContent = `Failed to fetch "${topic}"`;
+        }
+      } finally {
+        wikiTopic.disabled = false;
+        addWikiBtn.disabled = false;
+        addWikiBtn.textContent = "Fetch & Add";
+      }
+    });
+
+    clearWikiBtn.addEventListener("click", ()=>{
+      if(!wikiDataAdded) return;
+      docs = docs.filter(d => !d.id.startsWith('wiki-') && !d.url.includes('wikipedia.org'));
+      rebuildIndex();
+      corpusMsg.textContent = `Wikipedia data cleared (${docs.length} remaining)`;
+      docBadge.textContent = `Corpus: ${docs.length} docs`;
+      log("Cleared Wikipedia data from corpus");
+      wikiDataAdded = false;
+    });
+
+    // Build corpus from Wikipedia random summaries
+    async function fetchRandomWikiSummary(){
+      const url = "https://en.wikipedia.org/api/rest_v1/page/random/summary";
+      const res = await fetch(url, { headers:{ "accept":"application/json" }});
+      if(!res.ok) throw new Error("HTTP "+res.status);
+      const j = await res.json();
+      return {
+        id: `wiki-${j.titles?.normalized || j.title || (j?.content_urls?.desktop?.page ?? Math.random().toString(36).slice(2))}`,
+        title: j.title || j.titles?.normalized || "Untitled",
+        text: (j.extract || "").replace(/\s+/g," ").trim(),
+        url: j?.content_urls?.desktop?.page || ""
+      };
+    }
+
+    // Add custom data to corpus
+    $("#addCustomBtn").addEventListener("click", ()=>{
+      const text = $("#customData").value.trim();
+      if(!text) return;
+      
+      const items = text.split('\n').filter(x => x.trim());
+      items.forEach((item, i) => {
+        const id = `custom-${Date.now()}-${i}`;
+        docs.push({
+          id,
+          title: `Custom Data ${i+1}`,
+          text: item,
+          url: ""
+        });
+      });
+      
+      customDataAdded = true;
+      rebuildIndex();
+      corpusMsg.textContent = `Added ${items.length} custom items (${docs.length} total)`;
+      docBadge.textContent = `Corpus: ${docs.length} docs`;
+      log(`Added ${items.length} custom items to corpus`);
+      $("#customData").value = "";
+    });
+
+    $("#clearCustomBtn").addEventListener("click", ()=>{
+      if(!customDataAdded) return;
+      docs = docs.filter(d => !d.id.startsWith('custom-'));
+      rebuildIndex();
+      corpusMsg.textContent = `Custom data cleared (${docs.length} remaining)`;
+      docBadge.textContent = `Corpus: ${docs.length} docs`;
+      log("Cleared custom data from corpus");
+      customDataAdded = false;
+    });
+
+    function rebuildIndex() {
+      idx = lunr(function(){
+        this.ref('id');
+        this.field('title');
+        this.field('text');
+        for(const d of docs){ this.add(d); }
+      });
+    }
+
+    $("#buildBtn").addEventListener("click", async ()=>{
+      if(building) return;
+      building = true;
+      if(!customDataAdded && !wikiDataAdded) {
+        docs = [];
+        idx = null;
+      }
+      corpusBar.style.width = "0%";
+      corpusMsg.textContent = "Starting…";
+      docBadge.textContent = `Corpus: ${docs.length} docs`;
+
+      const target = Math.max(10, Math.min(5000, Number(sampleCountEl.value)||200));
+      let kept = 0, tries = 0;
+      while(kept < target && tries < target*3){
+        tries++;
+        try{
+          const d = await fetchRandomWikiSummary();
+          if(d.text && d.text.length > 200 && !docs.some(x=>x.id===d.id)){
+            docs.push(d);
+            kept++;
+            corpusMsg.textContent = `Fetched ${kept}/${target}`;
+            corpusBar.style.width = Math.round((kept/target)*100)+"%";
+            docBadge.textContent = `Corpus: ${docs.length} docs`;
+          }
+        }catch(e){
+          // skip and continue
+        }
+        // small breather to keep UI responsive
+        await new Promise(r=>setTimeout(r, 0));
+      }
+      // Build lunr index
+      await new Promise(r=>{
+        lunrScript.addEventListener('load', ()=>{
+          rebuildIndex();
+          r();
+        }, { once:true });
+        if(window.lunr) r();
+      });
+
+      corpusMsg.textContent = `Corpus ready: ${docs.length} docs`;
+      log(`Corpus built with ${docs.length} documents.`);
+      building = false;
+    });
+
+    $("#clearBtn").addEventListener("click", ()=>{
+      docs = []; idx = null;
+      customDataAdded = false;
+      wikiDataAdded = false;
+      corpusBar.style.width="0%"; corpusMsg.textContent = "Cleared.";
+      docBadge.textContent = `Corpus: 0 docs`;
+    });
+
+    $("#resetBtn").addEventListener("click", ()=>{
+      messages = [{ role:"system", content: systemPromptEl.value }];
+      chat.innerHTML = "";
+      log("Chat reset.");
+    });
+
+    // Web search using SerpAPI (would need your API key)
+    // Note: This is a placeholder - you'd need to implement proper API calls
+    async function performWebSearch(query) {
+      if(!enableWebSearch.checked) return null;
+      
+      try {
+        // In a real implementation, you would call a search API here
+        // For example, using SerpAPI, Google Custom Search, etc.
+        // This is just a mock implementation
+        
+        log(`Attempting web search for: ${query}`);
+        webSearchBadge.classList.remove("hidden");
+        
+        // Simulate API delay
+        await new Promise(r => setTimeout(r, 1500));
+        
+        // Mock results
+        const mockResults = [
+          {
+            title: "Web Search Result 1",
+            snippet: `This is a mock search result about ${query}. In a real implementation, this would be actual search results from the web.`,
+            link: "https://example.com/result1"
+          },
+          {
+            title: "Web Search Result 2",
+            snippet: `Another mock result about ${query}. The chatbot would use these snippets to provide more current information.`,
+            link: "https://example.com/result2"
+          }
+        ];
+        
+        return mockResults;
+      } catch (err) {
+        log(`Web search error: ${err.message}`);
+        return null;
+      }
+    }
+
+    // Retrieval
+    function retrieve(query, k){
+      if(!idx || !docs.length || !query?.trim()) return [];
+      // basic search; boost title a bit
+      let hits = idx.search(lunr.tokenizer.separator.test(query) ? query : query + "~1");
+      hits = hits.slice(0, k);
+      const out = [];
+      for(const h of hits){
+        const d = docs.find(x=>x.id===h.ref);
+        if(d) out.push(d);
+      }
+      return out;
+    }
+
+    // Compose context string within char budget
+    function makeContext(snippets, maxChars){
+      let ctx = "";
+      for(const s of snippets){
+        const part = `[${s.title}] ${s.text}${s.url?` (source: ${s.url})`:""}`;
+        if((ctx + "\n\n" + part).length > maxChars) break;
+        ctx += (ctx? "\n\n" : "") + part;
+      }
+      return ctx;
+    }
+
+    // Format web search results for context
+    function formatWebResults(results) {
+      if(!results) return null;
+      return results.map(r => 
+        `[Web: ${r.title}] ${r.snippet} (source: ${r.link})`
+      ).join("\n\n");
+    }
+
+    async function generate(userText){
+      if(!engine){ alert("Load a model first."); return; }
+      if(generating) return;
+      generating = true;
+      sendBtn.disabled = true;
+
+      // Check if user requested web search
+      const wantsWebSearch = enableWebSearch.checked && 
+        (userText.toLowerCase().includes("search the web") || 
+         userText.toLowerCase().includes("find online") ||
+         userText.toLowerCase().includes("current information") ||
+         userText.toLowerCase().includes("latest about"));
+      
+      let webResults = null;
+      if(wantsWebSearch) {
+        webResults = await performWebSearch(userText);
+      }
+
+      // Retrieval
+      const k = Math.max(0, Math.min(10, Number(topKEl.value)||4));
+      const maxCtx = Math.max(200, Math.min(6000, Number(maxCtxEl.value)||2000));
+      const retrieved = k>0 ? retrieve(userText, k) : [];
+      const ctx = makeContext(retrieved, maxCtx);
+      const ctxBlock = ctx ? `Use these snippets as factual context:\n${ctx}` : "";
+      const webBlock = webResults ? `Current web search results:\n${formatWebResults(webResults)}` : null;
+
+      // Show user bubble
+      addBubble("user", userText);
+
+      // Construct messages (keep prior turns for dialogue continuity)
+      const msgs = [
+        ...messages.slice(0,1), // system
+        ...messages.slice(1),   // history
+        ...(ctxBlock ? [{ role:"system", content: ctxBlock }] : []),
+        ...(webBlock ? [{ role:"system", content: webBlock }] : []),
+        { role:"user", content: userText }
+      ];
+
+      // Generation settings
+      const temp = parseFloat(tempSlider.value);
+      const topP = parseFloat(topPSlider.value);
+      const maxTokens = parseInt(maxTokensSlider.value);
+
+      // Streaming generation
+      let reply = "";
+      const stream = await engine.chat.completions.create({
+        messages: msgs,
+        temperature: temp,
+        top_p: topP,
+        max_tokens: maxTokens,
+        stream: true,
+      });
+
+      const partialEl = document.createElement("div");
+      partialEl.className = "bubble assistant";
+      partialEl.innerHTML = `<div class="meta">Assistant</div><div id="partial"></div>`;
+      if(ctxBlock || webBlock){
+        const ctxEl = document.createElement("div");
+        ctxEl.className = "ctx";
+        let ctxText = "";
+        if(ctxBlock) ctxText += `(Retrieved ${retrieved.length} doc(s))`;
+        if(webBlock) ctxText += `${ctxText ? " | " : ""}(Web search results included)`;
+        ctxEl.textContent = ctxText;
+        partialEl.appendChild(ctxEl);
+      }
+      chat.appendChild(partialEl);
+      chat.scrollTop = chat.scrollHeight;
+      const partialDiv = partialEl.querySelector("#partial");
+
+      try{
+        for await (const chunk of stream){
+          const delta = chunk?.choices?.[0]?.delta?.content || "";
+          if(delta){
+            reply += delta;
+            partialDiv.textContent = reply;
+            chat.scrollTop = chat.scrollHeight;
+          }
+        }
+        const fullReply = await engine.getMessage();
+        reply = fullReply || reply;
+        // finalize
+        messages.push({ role:"user", content:userText });
+        messages.push({ role:"assistant", content: reply });
+      }catch(err){
+        partialDiv.textContent += "\n[Generation error: "+(err?.message||err)+"]";
+        log("Gen error: " + err?.message);
+        console.error(err);
+      }finally{
+        generating = false;
+        sendBtn.disabled = false;
+        webSearchBadge.classList.add("hidden");
+      }
+    }
+
+    // Send handlers
+    sendBtn.addEventListener("click", ()=>{
+      const t = input.value.trim();
+      if(!t) return;
+      input.value = "";
+      generate(t);
+    });
+    input.addEventListener("keydown",(e)=>{
+      if((e.ctrlKey||e.metaKey) && e.key==="Enter"){ e.preventDefault(); sendBtn.click(); }
+    });
+
+    // Explain model list / sizes in log (and confirm availability)
+    window.addEventListener("load", ()=>{
+      try{
+        const list = (webllm?.prebuiltAppConfig?.model_list||[]).map(m=>m.model_id);
+        if(list?.length){
+          log(`Available models from WebLLM:`);
+          for(const id of list.slice(0,15)){ log(" - "+id); }
+          log(`(Showing up to 15; more available via webllm.prebuiltAppConfig.model_list)`);
+        }else{
+          log(`Model list not available yet; proceed with the selector.`);
+        }
+        log(`After load, build the corpus for better grounding. You can start chatting even without it.`);
+      }catch(e){}
+    });
+
+  </script>
+</body>
+</html>
